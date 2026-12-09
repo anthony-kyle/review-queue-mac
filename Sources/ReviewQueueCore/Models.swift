@@ -112,7 +112,8 @@ public enum BlockGrouping: String, Codable, CaseIterable, Identifiable, Sendable
 
 /// A block's sort, others'-review filters and grouping. Prefs saved before the changes-requested filter existed take it
 /// from the approvals filter, so a block that showed others' approvals keeps showing others' changes-requests too;
-/// prefs saved before grouping existed group by age.
+/// prefs saved before grouping existed group by age. A sort or grouping this build does not know falls back to oldest
+/// first or age; without a readable approvals filter the entry fails, so the block keeps its own default prefs.
 public struct BlockPrefs: Codable, Equatable, Sendable {
     public var sort: BlockSort
     public var isOthersApprovedShown: Bool
@@ -132,10 +133,10 @@ public struct BlockPrefs: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        sort = try c.decode(BlockSort.self, forKey: .sort)
+        sort = c.value(.sort, or: BlockSort.oldest)
         isOthersApprovedShown = try c.decode(Bool.self, forKey: .isOthersApprovedShown)
-        isOthersChangesRequestedShown = try c.value(.isOthersChangesRequestedShown, or: isOthersApprovedShown)
-        grouping = try c.value(.grouping, or: BlockGrouping.age)
+        isOthersChangesRequestedShown = c.value(.isOthersChangesRequestedShown, or: isOthersApprovedShown)
+        grouping = c.value(.grouping, or: BlockGrouping.age)
     }
 }
 

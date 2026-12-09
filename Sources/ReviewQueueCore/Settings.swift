@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Everything the person chooses in Settings. Decoding fills defaults for any field an older version never wrote.
 public struct QueueSettings: Codable, Equatable, Sendable {
@@ -39,26 +40,26 @@ public struct QueueSettings: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = QueueSettings()
-        intervalMinutes = try c.value(.intervalMinutes, or: d.intervalMinutes)
-        teams = try c.value(.teams, or: d.teams)
-        repoAccess = try c.value(.repoAccess, or: d.repoAccess)
-        highUsers = try c.value(.highUsers, or: d.highUsers)
-        lowUsers = try c.value(.lowUsers, or: d.lowUsers)
-        hiddenDetails = try c.value(.hiddenDetails, or: d.hiddenDetails)
-        blockPrefs = try c.value(.blockPrefs, or: d.blockPrefs)
-        linearWorkspace = try c.value(.linearWorkspace, or: d.linearWorkspace)
-        ignoredCiSources = try c.value(.ignoredCiSources, or: d.ignoredCiSources)
-        allowedBotAuthors = try c.value(.allowedBotAuthors, or: d.allowedBotAuthors)
-        notifyHigh = try c.value(.notifyHigh, or: d.notifyHigh)
-        repeatHighReminders = try c.value(.repeatHighReminders, or: d.repeatHighReminders)
-        notifyNeeds = try c.value(.notifyNeeds, or: d.notifyNeeds)
-        notifyReviewRequested = try c.value(.notifyReviewRequested, or: d.notifyReviewRequested)
-        highSound = try c.value(.highSound, or: d.highSound)
-        normalSound = try c.value(.normalSound, or: d.normalSound)
-        myPrs = try c.value(.myPrs, or: d.myPrs)
+        intervalMinutes = c.value(.intervalMinutes, or: d.intervalMinutes)
+        teams = c.value(.teams, or: d.teams)
+        repoAccess = c.value(.repoAccess, or: d.repoAccess)
+        highUsers = c.value(.highUsers, or: d.highUsers)
+        lowUsers = c.value(.lowUsers, or: d.lowUsers)
+        hiddenDetails = c.elements(.hiddenDetails, or: d.hiddenDetails)
+        blockPrefs = c.entries(.blockPrefs, or: d.blockPrefs)
+        linearWorkspace = c.value(.linearWorkspace, or: d.linearWorkspace)
+        ignoredCiSources = c.value(.ignoredCiSources, or: d.ignoredCiSources)
+        allowedBotAuthors = c.value(.allowedBotAuthors, or: d.allowedBotAuthors)
+        notifyHigh = c.value(.notifyHigh, or: d.notifyHigh)
+        repeatHighReminders = c.value(.repeatHighReminders, or: d.repeatHighReminders)
+        notifyNeeds = c.value(.notifyNeeds, or: d.notifyNeeds)
+        notifyReviewRequested = c.value(.notifyReviewRequested, or: d.notifyReviewRequested)
+        highSound = c.value(.highSound, or: d.highSound)
+        normalSound = c.value(.normalSound, or: d.normalSound)
+        myPrs = c.value(.myPrs, or: d.myPrs)
         let wasLeaderboardShown = try decoder.container(keyedBy: LegacyKeys.self).value(.isLeaderboardShown, or: false)
-        statsPanel = try c.value(.statsPanel, or: wasLeaderboardShown ? .leaderboard : d.statsPanel)
-        sprintTeam = try c.value(.sprintTeam, or: d.sprintTeam)
+        statsPanel = c.value(.statsPanel, or: wasLeaderboardShown ? .leaderboard : d.statsPanel)
+        sprintTeam = c.value(.sprintTeam, or: d.sprintTeam)
     }
 
     public func people(_ list: PeopleList) -> [String] {
@@ -153,17 +154,17 @@ public struct MyPrsSettings: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = MyPrsSettings()
-        excludedOrgs = try c.value(.excludedOrgs, or: d.excludedOrgs)
-        excludedRepos = try c.value(.excludedRepos, or: d.excludedRepos)
-        isBotCommentsShown = try c.value(.isBotCommentsShown, or: d.isBotCommentsShown)
-        ignoredCommenters = try c.value(.ignoredCommenters, or: d.ignoredCommenters)
-        notifyComments = try c.value(.notifyComments, or: d.notifyComments)
-        notifyApproved = try c.value(.notifyApproved, or: d.notifyApproved)
-        notifyChangesRequested = try c.value(.notifyChangesRequested, or: d.notifyChangesRequested)
-        notifyCiFailing = try c.value(.notifyCiFailing, or: d.notifyCiFailing)
-        notifyConflict = try c.value(.notifyConflict, or: d.notifyConflict)
-        notifyClosed = try c.value(.notifyClosed, or: d.notifyClosed)
-        blockSorts = try c.value(.blockSorts, or: d.blockSorts)
+        excludedOrgs = c.value(.excludedOrgs, or: d.excludedOrgs)
+        excludedRepos = c.value(.excludedRepos, or: d.excludedRepos)
+        isBotCommentsShown = c.value(.isBotCommentsShown, or: d.isBotCommentsShown)
+        ignoredCommenters = c.value(.ignoredCommenters, or: d.ignoredCommenters)
+        notifyComments = c.value(.notifyComments, or: d.notifyComments)
+        notifyApproved = c.value(.notifyApproved, or: d.notifyApproved)
+        notifyChangesRequested = c.value(.notifyChangesRequested, or: d.notifyChangesRequested)
+        notifyCiFailing = c.value(.notifyCiFailing, or: d.notifyCiFailing)
+        notifyConflict = c.value(.notifyConflict, or: d.notifyConflict)
+        notifyClosed = c.value(.notifyClosed, or: d.notifyClosed)
+        blockSorts = c.entries(.blockSorts, or: d.blockSorts)
     }
 
     public func sort(_ block: MyBlock) -> BlockSort {
@@ -200,8 +201,55 @@ func toggled<T: Equatable>(_ list: [T], _ item: T, isOn: Bool) -> [T] {
     return list.filter { $0 != item }
 }
 
+/// Notes settings fields that were present but unreadable, so a reset to a default can be traced to its key.
+private let settingsLog = Logger(subsystem: AppIdentity.bundleId, category: "settings")
+
 extension KeyedDecodingContainer {
-    func value<T: Decodable>(_ key: Key, or fallback: T) throws -> T {
-        try decodeIfPresent(T.self, forKey: key) ?? fallback
+    /// The field at `key`, or `fallback` when it is absent, null or fails to decode, so one value written by another
+    /// build (an enum case this build lacks) resets only that field instead of failing the whole settings file.
+    func value<T: Decodable>(_ key: Key, or fallback: T) -> T {
+        readable(T.self, at: key) ?? fallback
+    }
+
+    /// An enum-keyed map at `key` that keeps every entry it can read: an entry whose key this build does not know, or
+    /// whose value fails to decode, is dropped; `fallback` only when the field is absent or not an object.
+    func entries<E: RawRepresentable<String> & Hashable, V: Decodable>(_ key: Key, or fallback: [E: V]) -> [E: V] {
+        guard let raw = readable([String: Lenient<V>].self, at: key) else { return fallback }
+        let kept = raw.compactMap { name, entry in E(rawValue: name).flatMap { key in entry.value.map { (key, $0) } } }
+        let dropped = Set(raw.keys).subtracting(kept.map(\.0.rawValue)).sorted()
+        if !dropped.isEmpty {
+            settingsLog.error("Dropped unreadable entries \(dropped, privacy: .public) of \(key.stringValue, privacy: .public)")
+        }
+        return Dictionary(uniqueKeysWithValues: kept)
+    }
+
+    /// A list at `key` that keeps every element it can read, skipping one this build does not know; `fallback` only
+    /// when the field is absent or not an array.
+    func elements<E: Decodable>(_ key: Key, or fallback: [E]) -> [E] {
+        guard let raw = readable([Lenient<E>].self, at: key) else { return fallback }
+        let kept = raw.compactMap(\.value)
+        if kept.count < raw.count {
+            settingsLog.error("Dropped \(raw.count - kept.count) unreadable elements of \(key.stringValue, privacy: .public)")
+        }
+        return kept
+    }
+
+    /// The field at `key`, nil when absent or null; a present field that fails to decode is logged and read as nil.
+    private func readable<T: Decodable>(_ type: T.Type, at key: Key) -> T? {
+        do {
+            return try decodeIfPresent(type, forKey: key)
+        } catch {
+            settingsLog.error("Reset unreadable setting \(key.stringValue, privacy: .public): \(error)")
+            return nil
+        }
+    }
+}
+
+/// A value that decodes to nil instead of throwing, so one bad entry cannot fail the collection around it.
+private struct Lenient<V: Decodable>: Decodable {
+    let value: V?
+
+    init(from decoder: any Decoder) throws {
+        value = try? V(from: decoder)
     }
 }
