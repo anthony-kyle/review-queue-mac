@@ -134,7 +134,7 @@ func blockList<P: TrackedPr>(_ all: [P], sort: BlockSort, dismissals: Dismissals
 
 /// A menu bar pill's colour state. `clear` and `ready` both draw green; `idle` draws as a monochrome template that the
 /// menu bar tints like its own items.
-public enum MenuTone: Equatable, Sendable {
+public enum MenuTone: Hashable, Sendable {
     case clear, ready, waiting, urgent, idle
 }
 

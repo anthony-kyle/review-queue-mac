@@ -223,7 +223,7 @@ private struct PillStates: View {
         HStack(alignment: .top, spacing: 28) {
             ForEach(states, id: \.0) { name, label in
                 VStack(spacing: 6) {
-                    if let image = label.image(scale: 2) {
+                    if let image = label.image {
                         Image(nsImage: image).renderingMode(image.isTemplate ? .template : .original)
                     }
                     Text(name).font(.system(size: 11)).fixedSize()
