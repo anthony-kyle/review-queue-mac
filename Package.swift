@@ -11,5 +11,6 @@ let package = Package(
         .target(name: "ReviewQueueCore"),
         .executableTarget(name: "ReviewQueue", dependencies: ["ReviewQueueCore"]),
         .testTarget(name: "ReviewQueueCoreTests", dependencies: ["ReviewQueueCore"]),
+        .testTarget(name: "ReviewQueueTests", dependencies: ["ReviewQueue"]),
     ]
 )

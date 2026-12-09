@@ -79,10 +79,16 @@ struct MyPrsMenuBarLabel: View {
 /// A menu bar label showing `pill` drawn to an image, since a MenuBarExtra label renders SwiftUI views as monochrome
 /// templates and drops colour. Coloured tones opt out of templating; `idle` keeps it so the menu bar tints it like its
 /// own items. `fallback` is used if rendering fails.
+///
+/// The image carries 1x and 2x reps and is cached per pill, so `body` never reads the display scale and hands back the
+/// same `NSImage` while the counts hold. A fresh image on every backing change resizes the status item, which changes
+/// the backing again and spins the main thread until the scene XPC overflows and the app aborts.
 struct MenuBarLabel: View {
     let pill: MenuBarPill
     let fallback: String
-    @Environment(\.displayScale) private var displayScale
+
+    private static var images: [MenuBarPill: NSImage] = [:]
+    private static let imageCacheLimit = 64
 
     /// The review queue's pill: High priority and Needs review counts, coloured by `menuTone`.
     static func queue(high: Int, needs: Int) -> MenuBarLabel {
@@ -110,16 +116,38 @@ struct MenuBarLabel: View {
     }
 
     var body: some View {
-        if let image = image(scale: displayScale) {
-            return AnyView(Image(nsImage: image))
+        if let image {
+            Image(nsImage: image)
+        } else {
+            Text(fallback)
         }
-        return AnyView(Text(fallback))
     }
 
-    @MainActor func image(scale: CGFloat) -> NSImage? {
-        let renderer = ImageRenderer(content: pill)
-        renderer.scale = scale
-        guard let image = renderer.nsImage else { return nil }
+    /// The pill's image, rendered on first use and shared by every label with an equal pill. Nil if rendering fails,
+    /// which is not cached so the next evaluation retries.
+    var image: NSImage? {
+        if let cached = Self.images[pill] { return cached }
+        guard let image = Self.render(pill) else { return nil }
+        if Self.images.count >= Self.imageCacheLimit { Self.images.removeAll() }
+        Self.images[pill] = image
+        return image
+    }
+
+    /// Draws `pill` at 1x and 2x into one image sized in points from the 2x render, so a Retina menu bar gets the same
+    /// pixels as a direct 2x render and a 1x bar picks its own rep.
+    private static func render(_ pill: MenuBarPill) -> NSImage? {
+        let reps = [1.0, 2.0].compactMap { scale -> NSBitmapImageRep? in
+            let renderer = ImageRenderer(content: pill)
+            renderer.scale = scale
+            return renderer.cgImage.map(NSBitmapImageRep.init(cgImage:))
+        }
+        guard reps.count == 2 else { return nil }
+        let size = NSSize(width: CGFloat(reps[1].pixelsWide) / 2, height: CGFloat(reps[1].pixelsHigh) / 2)
+        let image = NSImage(size: size)
+        for rep in reps {
+            rep.size = size
+            image.addRepresentation(rep)
+        }
         image.isTemplate = pill.tone == .idle
         return image
     }
@@ -128,7 +156,7 @@ struct MenuBarLabel: View {
 /// The pill itself: an SF Symbol and optional counts in white on a softly graded green, amber or red capsule by `tone`,
 /// with a faint inner highlight. Solid colours only, since glass does not render offscreen in `ImageRenderer`; `idle`
 /// stands in for glass with a faint outlined capsule drawn for template tinting, where only alpha survives.
-struct MenuBarPill: View {
+struct MenuBarPill: View, Hashable {
     let icon: String
     let text: String?
     let tone: MenuTone
