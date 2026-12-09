@@ -17,6 +17,8 @@ public struct DemoData: Sendable {
     public let myPrs: [MyPr]
     public let people: [String]
     public let teams: [String]
+    public let teamRepos: [String]
+    public let myRepos: [String]
     public let fetchedAt: Date
     public let reviewHistory: ReviewHistory
     public let cycles: [LinearCycle]
@@ -26,11 +28,14 @@ public struct DemoData: Sendable {
     /// My PRs has two that need you, one ready to merge (behind main, which an approval outranks), one with reviewers,
     /// one behind main and a draft, plus one in an excluded repo; the bot's comment is from an ignored commenter, so CI
     /// alone puts its PR in Needs you. One ready PR keeps the menu within its scroll height. Review history covers a year
-    /// for you and seven teammates, and the Web team's cycles make Sprint the statistics window's opening period.
+    /// for you and seven teammates, and the Web team's cycles make Sprint the statistics window's opening period. The
+    /// repo list has two added repos (acme-tools, whose PRs are in the queue, among them) and one hidden team repo.
     public init(now: Date) {
         let at = DemoClock(now: now)
         var settings = QueueSettings()
         settings.teams = ["acme/web-team", "acme/platform"]
+        settings.addedRepos = ["acme/acme-tools", "acme/acme-design-system"]
+        settings.removedRepos = ["acme/acme-legacy-billing"]
         settings.highUsers = ["alex-morgan"]
         settings.linearWorkspace = Self.linearWorkspace
         settings.sprintTeam = Self.linearTeams.last
@@ -41,6 +46,8 @@ public struct DemoData: Sendable {
         self.settings = settings
         people = ["alex-morgan", "jdoe", "priya-n", "sam-rivera"]
         teams = settings.teams + ["acme/mobile"]
+        teamRepos = ["acme/acme-web", "acme/acme-finance-lib", "acme/acme-db-migrations", "acme/acme-legacy-billing"]
+        myRepos = teamRepos + settings.addedRepos + ["acme/acme-docs", "acme/acme-infra", "acme/acme-mobile", "acme-labs/search-prototype"]
         fetchedAt = at.date(minutesAgo: 2)
         reviewHistory = demoReviewHistory(now: now)
         cycles = demoCycles(now: now)

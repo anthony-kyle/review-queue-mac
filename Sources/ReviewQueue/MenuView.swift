@@ -7,9 +7,9 @@ struct MenuView: View {
 
     var body: some View {
         MenuPanel(model: model, tab: .reviewQueue, fetchedAt: model.fetchedAt) { showSettings in
-            if model.settings.teams.isEmpty {
-                Text("Choose the GitHub teams whose PRs you review.").foregroundStyle(.secondary)
-                Button("Choose teams", action: showSettings).buttonStyle(.glassProminent)
+            if !model.settings.hasRepoScope {
+                Text("Choose the GitHub teams or repos whose PRs you review.").foregroundStyle(.secondary)
+                Button("Choose teams or repos", action: showSettings).buttonStyle(.glassProminent)
             } else {
                 if !model.isLoading, let error = model.error {
                     ErrorBanner(message: "GitHub: \(error)", color: .red)

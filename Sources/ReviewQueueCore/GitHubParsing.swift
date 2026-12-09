@@ -162,6 +162,18 @@ struct Repo: Hashable, Sendable {
     let name: String
 
     var fullName: String { "\(owner)/\(name)" }
+
+    init(owner: String, name: String) {
+        self.owner = owner
+        self.name = name
+    }
+
+    /// Parses `owner/name`; nil when either part is missing.
+    init?(fullName: String) {
+        let parts = fullName.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        self.init(owner: parts[0], name: parts[1])
+    }
 }
 
 struct Candidate: Sendable {

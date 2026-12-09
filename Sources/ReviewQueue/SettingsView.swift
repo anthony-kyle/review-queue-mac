@@ -26,9 +26,10 @@ struct SettingsView: View {
     }
 }
 
-/// Teams, repo access, per-block prefs and the review queue's notification rules.
+/// Teams, repo access, the repo list, per-block prefs and the review queue's notification rules.
 private struct ReviewQueueSettings: View {
-    let model: AppModel
+    @Bindable var model: AppModel
+    @State private var isAddingRepos = false
 
     var body: some View {
         Form {
@@ -79,11 +80,45 @@ private struct ReviewQueueSettings: View {
             Picker("Which team repos", selection: settingsBinding(model, \.repoAccess, refreshAfter: true)) {
                 ForEach(RepoAccess.allCases) { Text($0.label).tag($0) }
             }
+            repos
         } header: {
-            Text("Teams")
+            Text("Teams and repos")
         } footer: {
-            Text("Open PRs in these GitHub teams' repos make up the queue.")
+            Text("Open PRs in these repos make up the queue and review statistics. Team repos follow the teams and access above, so new ones join by themselves; a removed team repo stays hidden until restored.")
         }
+        .task(id: [model.settings.repoAccess.rawValue] + model.settings.teams) { model.loadTeamReposIfNeeded() }
+        .sheet(isPresented: $isAddingRepos) { AddReposSheet(model: model) }
+    }
+
+    @ViewBuilder
+    private var repos: some View {
+        let effective = model.effectiveRepos
+        let hidden = model.hiddenRepos
+        DisclosureGroup("Repositories (\(effective.count))", isExpanded: $model.isRepoListShown) {
+            if model.isLoadingTeamRepos {
+                Text("Loading team repos…").foregroundStyle(.secondary).font(.callout)
+            } else if let error = model.teamReposError {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Couldn't list team repos: \(error)").foregroundStyle(.red).font(.callout)
+                    Spacer()
+                    Button("Retry") { model.loadTeamReposIfNeeded() }
+                }
+            }
+            if effective.isEmpty {
+                Text("No repos yet.").foregroundStyle(.secondary)
+            }
+            ForEach(effective) { repo in
+                RemovableRow(name: repo.name, tag: repo.source.rawValue) { model.removeRepo(repo.name) }
+            }
+        }
+        if !hidden.isEmpty {
+            DisclosureGroup("Hidden (\(hidden.count))", isExpanded: $model.isHiddenRepoListShown) {
+                ForEach(hidden, id: \.self) { repo in
+                    RemovableRow(name: repo, action: "Restore") { model.restoreRepo(repo) }
+                }
+            }
+        }
+        Button("Add repos…") { isAddingRepos = true }
     }
 }
 
@@ -312,16 +347,84 @@ struct LoginList: View {
     }
 }
 
+/// A name with an optional secondary tag beside it and a link button, Remove unless `action` says otherwise.
 struct RemovableRow: View {
     let name: String
+    var tag: String?
+    var action = "Remove"
     let onRemove: () -> Void
 
     var body: some View {
         HStack {
             Text(name)
+            if let tag {
+                Text(tag).font(.caption).foregroundStyle(.secondary)
+            }
             Spacer()
-            Button("Remove", action: onRemove).buttonStyle(.link)
+            Button(action, action: onRemove).buttonStyle(.link)
         }
+    }
+}
+
+/// The add-repos sheet: every unarchived repo you can reach that is not already in the list, grouped by owner and
+/// narrowed by a search field, with a checkbox each. Picking a hidden team repo restores it.
+private struct AddReposSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var picked = Set<String>()
+
+    var body: some View {
+        let groups = repoGroups(model.myRepos, excluding: model.effectiveRepos.map(\.name), search: search)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add repos").font(.title3.weight(.semibold))
+            TextField("Search", text: $search, prompt: Text("Filter by owner or name"))
+                .textFieldStyle(.roundedBorder)
+            Group {
+                if model.isLoadingMyRepos {
+                    ProgressView("Loading your repos…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = model.myReposError {
+                    VStack(spacing: 8) {
+                        Text("Couldn't list your repos: \(error)").foregroundStyle(.red).font(.callout)
+                        Button("Retry") { model.loadMyReposIfNeeded() }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if groups.isEmpty {
+                    Text(search.isEmpty ? "No more repos to add." : "No repos match.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(groups) { group in
+                            Section(group.owner) {
+                                ForEach(group.repos, id: \.self) { repo in
+                                    Toggle(repo, isOn: Binding(
+                                        get: { picked.contains(repo) },
+                                        set: { isOn in picked = isOn ? picked.union([repo]) : picked.subtracting([repo]) }
+                                    ))
+                                    .toggleStyle(.checkbox)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 320)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add \(picked.count)") {
+                    model.addRepos(model.myRepos.filter(picked.contains))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(picked.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440, height: 520)
+        .onAppear { model.loadMyReposIfNeeded() }
     }
 }
 

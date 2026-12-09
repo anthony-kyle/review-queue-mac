@@ -63,6 +63,23 @@ import Testing
         #expect(loaded.teams == ["acme/team-eng"])
     }
 
+    @Test func settingsWithoutRepoOverlayLoadEmptyAndSavedOnesRoundTrip() throws {
+        let old = try settings(#"{"teams":["acme/team-eng"],"repoAccess":"write"}"#)
+        #expect(old.addedRepos.isEmpty)
+        #expect(old.removedRepos.isEmpty)
+        #expect(old.repoAccess == .write)
+
+        var saved = old
+        saved.addedRepos = ["acme/tools"]
+        saved.removedRepos = ["acme/legacy"]
+        #expect(try JSONDecoder().decode(QueueSettings.self, from: JSONEncoder().encode(saved)) == saved)
+
+        let wrong = try settings(#"{"teams":["acme/team-eng"],"addedRepos":"acme/tools","removedRepos":["acme/legacy"]}"#)
+        #expect(wrong.addedRepos.isEmpty)
+        #expect(wrong.removedRepos == ["acme/legacy"])
+        #expect(wrong.teams == ["acme/team-eng"])
+    }
+
     @Test func wrongTypedFieldFallsBackAlone() throws {
         let loaded = try settings(#"{"intervalMinutes":"often","teams":["acme/team-eng"],"myPrs":{"notifyClosed":"no","notifyComments":false}}"#)
 
