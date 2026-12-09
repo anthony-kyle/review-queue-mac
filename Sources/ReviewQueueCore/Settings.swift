@@ -8,6 +8,8 @@ public struct QueueSettings: Codable, Equatable, Sendable {
     public var intervalMinutes = 15
     public var teams: [String] = []
     public var repoAccess: RepoAccess = .owned
+    public var addedRepos: [String] = []
+    public var removedRepos: [String] = []
     public var highUsers: [String] = []
     public var lowUsers: [String] = []
     public var hiddenDetails: [CardDetail] = []
@@ -28,7 +30,7 @@ public struct QueueSettings: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case intervalMinutes, teams, repoAccess, highUsers, lowUsers, hiddenDetails, blockPrefs, linearWorkspace, ignoredCiSources, allowedBotAuthors
+        case intervalMinutes, teams, repoAccess, addedRepos, removedRepos, highUsers, lowUsers, hiddenDetails, blockPrefs, linearWorkspace, ignoredCiSources, allowedBotAuthors
         case notifyHigh, repeatHighReminders, notifyNeeds, notifyReviewRequested, highSound, normalSound, myPrs
         case statsPanel, sprintTeam
     }
@@ -43,6 +45,8 @@ public struct QueueSettings: Codable, Equatable, Sendable {
         intervalMinutes = c.value(.intervalMinutes, or: d.intervalMinutes)
         teams = c.value(.teams, or: d.teams)
         repoAccess = c.value(.repoAccess, or: d.repoAccess)
+        addedRepos = c.value(.addedRepos, or: d.addedRepos)
+        removedRepos = c.value(.removedRepos, or: d.removedRepos)
         highUsers = c.value(.highUsers, or: d.highUsers)
         lowUsers = c.value(.lowUsers, or: d.lowUsers)
         hiddenDetails = c.elements(.hiddenDetails, or: d.hiddenDetails)
@@ -100,8 +104,7 @@ public struct QueueSettings: Codable, Equatable, Sendable {
 
     /// Adds (trimmed, ignoring blanks) or removes a CI source whose failing checks stop counting; sources match without case.
     public mutating func setIgnoredCiSource(_ source: String, isOn: Bool) {
-        let match = ignoredCiSources.first { $0.caseInsensitiveCompare(source.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame }
-        ignoredCiSources = toggledName(ignoredCiSources, match ?? source, isOn: isOn)
+        ignoredCiSources = toggledNameIgnoringCase(ignoredCiSources, source, isOn: isOn)
     }
 
     /// Adds (trimmed, ignoring blanks) or removes a bot whose PRs the review queue keeps; bots match without case or a `[bot]` suffix.
@@ -193,6 +196,22 @@ func toggledName(_ list: [String], _ name: String, isOn: Bool) -> [String] {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return list }
     return toggled(list, trimmed, isOn: isOn)
+}
+
+/// `toggledName` matching without case: removing drops the stored spelling, and adding keeps an existing one.
+func toggledNameIgnoringCase(_ list: [String], _ name: String, isOn: Bool) -> [String] {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return toggledName(list, matchingName(list, trimmed) ?? trimmed, isOn: isOn)
+}
+
+/// The spelling `list` stores for `name`, compared without case.
+func matchingName(_ list: [String], _ name: String) -> String? {
+    list.first { $0.caseInsensitiveCompare(name) == .orderedSame }
+}
+
+/// Whether `list` holds `name`, compared without case.
+func containsName(_ list: [String], _ name: String) -> Bool {
+    matchingName(list, name) != nil
 }
 
 /// Adds `item` at the end when absent (`isOn`) or removes it, keeping the existing order.

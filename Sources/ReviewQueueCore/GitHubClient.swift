@@ -37,6 +37,16 @@ private struct TeamJSON: Decodable {
     let organization: UserJSON
 }
 
+private struct UserRepoJSON: Decodable {
+    let fullName: String
+    let archived: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case archived
+        case fullName = "full_name"
+    }
+}
+
 private struct TeamRepoJSON: Decodable {
     let name: String
     let archived: Bool
@@ -116,12 +126,29 @@ public actor GitHubClient {
         try await restPages("user/teams", as: TeamJSON.self).map { "\($0.organization.login)/\($0.slug)" }.sorted()
     }
 
-    /// Lists open PRs (not yours) by humans and by the bots `settings` allows in the repos the chosen teams hold at the chosen access, with your review
-    /// standing, comment counts and CI state. Two passes: a light list over every repo, then details in batches, which
-    /// keeps each GraphQL query under GitHub's node limit. Repos and members are unioned across `teams`.
-    public func fetchQueue(teams: [String], access: RepoAccess, settings: QueueSettings) async throws -> FetchResult {
+    /// Every unarchived repo the signed-in user owns, collaborates on or reaches through an org, as `owner/name`, for the
+    /// add-repos sheet.
+    public func listMyRepos() async throws -> [String] {
+        let affiliation = URLQueryItem(name: "affiliation", value: "owner,collaborator,organization_member")
+        return try await restPages("user/repos", query: [affiliation], as: UserRepoJSON.self).filter { !$0.archived }.map(\.fullName)
+    }
+
+    /// The chosen teams' repos at `access` as `owner/name`, before any added or removed by hand, for Settings' repo list.
+    public func listTeamRepos(teams: [String], access: RepoAccess) async throws -> [String] {
+        var repos: [Repo] = []
+        for team in teams {
+            repos += try await teamRepos(team, access: access)
+        }
+        return unique(repos).map(\.fullName)
+    }
+
+    /// Lists open PRs (not yours) by humans and by the bots `settings` allows in the settings' effective repos (team repos
+    /// at the chosen access, plus added, minus removed), with your review standing, comment counts and CI state. Two
+    /// passes: a light list over every repo, then details in batches, which keeps each GraphQL query under GitHub's node
+    /// limit. Members are unioned across the chosen teams.
+    public func fetchQueue(settings: QueueSettings) async throws -> FetchResult {
         let me = try await viewerLogin()
-        let (repos, members) = try await teamScope(teams, access: access)
+        let (repos, members) = try await scope(settings)
         let candidates = try await listCandidates(repos, me: me, settings: settings)
         let prs = try await detailed(candidates, fragment: Self.queueFragment).map { queuePr($0, detail: $1, me: me) }
         let people = Set(members.values.joined() + prs.map(\.author)).filter { $0 != me }.sorted()
@@ -160,20 +187,19 @@ public actor GitHubClient {
         return closures
     }
 
-    /// Brings `cached` up to date for the chosen teams' repos and members: each repo is paged newest-updated first back
-    /// to its last complete fetch (or the retention start), PRs are upserted, and anything outside the teams' repos or
+    /// Brings `cached` up to date for the settings' effective repos and the chosen teams' members: each repo is paged
+    /// newest-updated first back to its last complete fetch (or the retention start), PRs are upserted, and anything outside those repos or
     /// older than the retention start is dropped. Stops early, keeping what it has and saying why in `note`, when a repo
     /// fails or GitHub's GraphQL budget runs low. `progress` hears repos done out of the total after each one.
     public func fetchReviewHistory(
-        teams: [String],
-        access: RepoAccess,
+        settings: QueueSettings,
         cached: ReviewHistory,
         now: Date,
         calendar: Calendar,
         progress: @Sendable (_ done: Int, _ total: Int) async -> Void
     ) async throws -> HistoryFetchResult {
         let me = try await viewerLogin()
-        let (repos, members) = try await teamScope(teams, access: access)
+        let (repos, members) = try await scope(settings)
         let start = historyStart(today: now, calendar: calendar)
         let names = repos.map(\.fullName)
         var history = cached.pruned(repos: Set(names), start: start)
@@ -220,16 +246,15 @@ public actor GitHubClient {
         return RepoHistory(prs: prs, resetAt: nil)
     }
 
-    /// The chosen teams' repos (held at `access`, unarchived, unioned across `teams`) and each team's members, keyed by
-    /// `org/slug`.
-    private func teamScope(_ teams: [String], access: RepoAccess) async throws -> (repos: [Repo], members: [String: [String]]) {
-        var repos: [Repo] = []
+    /// The settings' effective repos and each chosen team's members, keyed by `org/slug`. Added repos are taken as named,
+    /// without a lookup, so one archived since it was added stays in scope.
+    private func scope(_ settings: QueueSettings) async throws -> (repos: [Repo], members: [String: [String]]) {
+        let teamRepos = try await listTeamRepos(teams: settings.teams, access: settings.repoAccess)
         var members: [String: [String]] = [:]
-        for team in teams {
-            repos += try await teamRepos(team, access: access)
+        for team in settings.teams {
             members[team] = try await teamMembers(team)
         }
-        return (unique(repos), members)
+        return (settings.effectiveRepos(teamRepos: teamRepos).compactMap { Repo(fullName: $0.name) }, members)
     }
 
     private func viewerLogin() async throws -> String {
@@ -304,9 +329,9 @@ public actor GitHubClient {
         return data
     }
 
-    private func restPages<T: Decodable>(_ path: String, as type: T.Type) async throws -> [T] {
+    private func restPages<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type) async throws -> [T] {
         var items: [T] = []
-        var url: URL? = Self.api.appending(path: path).appending(queryItems: [URLQueryItem(name: "per_page", value: "100")])
+        var url: URL? = Self.api.appending(path: path).appending(queryItems: query + [URLQueryItem(name: "per_page", value: "100")])
         while let next = url {
             let (data, response) = try await perform(URLRequest(url: next))
             items += try decode([T].self, from: data)

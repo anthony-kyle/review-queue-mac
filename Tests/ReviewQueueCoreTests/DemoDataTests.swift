@@ -36,6 +36,15 @@ import Testing
         #expect(lists[.needsYou]?.shown.flatMap { newComments($0, context) }.map(\.author) == ["priya-n", "cursor"])
     }
 
+    @Test func repoListShowsTeamAndAddedReposWithOneHidden() {
+        let scope = demo.settings.effectiveRepos(teamRepos: demo.teamRepos)
+        #expect(scope.filter { $0.source == .added }.map(\.name) == ["acme/acme-tools", "acme/acme-design-system"])
+        #expect(scope.filter { $0.source == .team }.count == 3)
+        #expect(demo.settings.hiddenRepos(teamRepos: demo.teamRepos) == ["acme/acme-legacy-billing"])
+        #expect(Set(demo.prs.map { "\($0.owner)/\($0.repo)" }).isSubset(of: Set(scope.map(\.name))))
+        #expect(!repoGroups(demo.myRepos, excluding: scope.map(\.name), search: "").isEmpty)
+    }
+
     @Test func agesAreRelativeToNow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ages = blockLists(demo.prs, demo.settings)[.high]?.shown.map { compactAge($0.createdAt, now: now) }

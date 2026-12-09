@@ -133,8 +133,7 @@ public struct MyPrsContext: Equatable, Sendable {
 
 /// Left out of My PRs by an excluded org or `owner/name` repo, compared without case.
 public func isExcluded(_ pr: MyPr, _ settings: MyPrsSettings) -> Bool {
-    settings.excludedOrgs.contains { $0.caseInsensitiveCompare(pr.owner) == .orderedSame }
-        || settings.excludedRepos.contains { $0.caseInsensitiveCompare("\(pr.owner)/\(pr.repo)") == .orderedSame }
+    containsName(settings.excludedOrgs, pr.owner) || containsName(settings.excludedRepos, "\(pr.owner)/\(pr.repo)")
 }
 
 public func withoutExcluded(_ prs: [MyPr], _ settings: MyPrsSettings) -> [MyPr] {

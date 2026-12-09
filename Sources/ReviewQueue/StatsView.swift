@@ -59,8 +59,8 @@ struct StatsContent: View {
         let trendKey = TrendKey(period: period, offset: offset, cycles: cycles.map(\.id), index: indexKey)
         VStack(alignment: .leading, spacing: 20) {
             header
-            if model.settings.teams.isEmpty {
-                Text("Choose the GitHub teams whose PRs you review in Settings to see review statistics.").foregroundStyle(.secondary)
+            if !model.settings.hasRepoScope {
+                Text("Choose the GitHub teams or repos whose PRs you review in Settings to see review statistics.").foregroundStyle(.secondary)
             }
             if !model.isHistoryLoading, let note = model.historyNote {
                 ErrorBanner(message: "GitHub: \(note)", color: .orange)
@@ -138,17 +138,17 @@ struct StatsContent: View {
             Spacer()
             IconButton(symbol: "arrow.clockwise", help: "Refresh") { Task { await model.refreshHistory() } }
                 .symbolEffect(.rotate, options: .repeat(.continuous), isActive: model.isHistoryLoading)
-                .disabled(model.isHistoryLoading || model.settings.teams.isEmpty)
+                .disabled(model.isHistoryLoading || !model.settings.hasRepoScope)
         }
     }
 
     private var status: String {
         if model.isHistoryLoading {
             let total = model.historyReposTotal
-            return total == 0 ? "Finding your teams' repos…" : "Loading history… \(model.historyReposDone) of \(counted(total, "repo"))"
+            return total == 0 ? "Finding your repos…" : "Loading history… \(model.historyReposDone) of \(counted(total, "repo"))"
         }
         guard let completedAt = model.history.completedAt else { return "Not loaded yet" }
-        return "Your teams' repos · updated \(clockTime(completedAt))"
+        return "Your repos · updated \(clockTime(completedAt))"
     }
 
     private func periodBar(_ report: StatsReport, period: StatsPeriod, title: String, isSprintOffered: Bool) -> some View {

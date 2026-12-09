@@ -21,6 +21,12 @@ final class AppModel {
     private(set) var dismissals: Dismissals
     private(set) var people: [String] = []
     private(set) var availableTeams: [String] = []
+    private(set) var teamRepos: [String] = []
+    private(set) var isLoadingTeamRepos = false
+    private(set) var teamReposError: String?
+    private(set) var myRepos: [String] = []
+    private(set) var isLoadingMyRepos = false
+    private(set) var myReposError: String?
     private(set) var linearWorkspace: String?
     private(set) var fetchedAt: Date?
     private(set) var isLoading = false
@@ -54,6 +60,8 @@ final class AppModel {
     var myShownRows: [MyBlock: Int] = [:]
     var myRowExpansion = RowExpansion()
     var settingsTab = SettingsTab.reviewQueue
+    var isRepoListShown = false
+    var isHiddenRepoListShown = false
 
     @ObservationIgnored private let github = GitHubClient()
     @ObservationIgnored private let store: JSONStore?
@@ -67,6 +75,7 @@ final class AppModel {
     @ObservationIgnored private var isAcknowledgedBaselined: Bool
     @ObservationIgnored private var isHistoryRead = false
     @ObservationIgnored private var sprintCyclesTeam: String?
+    @ObservationIgnored private var teamReposScope: TeamReposScope?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
 
@@ -111,6 +120,11 @@ final class AppModel {
         prs = demo.prs
         people = demo.people
         availableTeams = demo.teams
+        teamRepos = demo.teamRepos
+        teamReposScope = TeamReposScope(demo.settings)
+        myRepos = demo.myRepos
+        isRepoListShown = true
+        isHiddenRepoListShown = true
         linearWorkspace = DemoData.linearWorkspace
         fetchedAt = demo.fetchedAt
         me = DemoData.me
@@ -316,18 +330,17 @@ final class AppModel {
         if Date().timeIntervalSince(history.completedAt ?? .distantPast) > 3600 { Task { await refreshHistory() } }
     }
 
-    /// Fetches review history for the chosen teams' repos on top of the cache and saves it, keeping partial results
-    /// with a note when GitHub's budget runs low or a repo fails.
+    /// Fetches review history for the effective repos on top of the cache and saves it, keeping partial results with a
+    /// note when GitHub's budget runs low or a repo fails.
     func refreshHistory() async {
-        guard let store, !isHistoryLoading, !settings.teams.isEmpty else { return }
+        guard let store, !isHistoryLoading, settings.hasRepoScope else { return }
         isHistoryLoading = true
         historyReposDone = 0
         historyReposTotal = 0
         defer { isHistoryLoading = false }
         do {
             let result = try await github.fetchReviewHistory(
-                teams: settings.teams,
-                access: settings.repoAccess,
+                settings: settings,
                 cached: history,
                 now: Date(),
                 calendar: .current
@@ -402,6 +415,64 @@ final class AppModel {
         Task { availableTeams = (try? await github.listMyTeams()) ?? [] }
     }
 
+    /// The chosen teams' repos at the chosen access, for Settings' repo list; loads again only when the teams or access
+    /// changed since the last successful load, or after a failure. A result for teams no longer chosen is dropped and the
+    /// current ones loaded instead.
+    func loadTeamReposIfNeeded() {
+        let scope = TeamReposScope(settings)
+        guard store != nil, !isLoadingTeamRepos, teamReposScope != scope else { return }
+        isLoadingTeamRepos = true
+        Task {
+            let result: Result<[String], any Error>
+            do {
+                result = .success(try await github.listTeamRepos(teams: scope.teams, access: scope.access))
+            } catch {
+                result = .failure(error)
+            }
+            isLoadingTeamRepos = false
+            guard TeamReposScope(settings) == scope else { return loadTeamReposIfNeeded() }
+            switch result {
+            case let .success(repos):
+                teamRepos = repos
+                teamReposScope = scope
+                teamReposError = nil
+            case let .failure(failure):
+                teamReposError = failure.localizedDescription
+            }
+        }
+    }
+
+    /// Every repo you can reach, for the add-repos sheet; loads once, and again after a failure.
+    func loadMyReposIfNeeded() {
+        guard store != nil, myRepos.isEmpty, !isLoadingMyRepos else { return }
+        isLoadingMyRepos = true
+        Task {
+            defer { isLoadingMyRepos = false }
+            do {
+                myRepos = try await github.listMyRepos()
+                myReposError = nil
+            } catch {
+                myReposError = error.localizedDescription
+            }
+        }
+    }
+
+    var effectiveRepos: [ScopedRepo] { settings.effectiveRepos(teamRepos: teamRepos) }
+
+    var hiddenRepos: [String] { settings.hiddenRepos(teamRepos: teamRepos) }
+
+    func addRepos(_ repos: [String]) {
+        update(refreshAfter: true) { $0.addRepos(repos, teamRepos: teamRepos) }
+    }
+
+    func removeRepo(_ repo: String) {
+        update(refreshAfter: true) { $0.removeRepo(repo, teamRepos: teamRepos) }
+    }
+
+    func restoreRepo(_ repo: String) {
+        update(refreshAfter: true) { $0.restoreRepo(repo) }
+    }
+
     /// Fetches the review queue and your own PRs, then resolves Linear review links for both in one pass so the shared
     /// cache isn't pruned by either list alone. A list that fails keeps its previous PRs and shows its own error.
     func refresh() async {
@@ -412,7 +483,7 @@ final class AppModel {
         let queue: Result<(FetchResult, [String]), any Error>
         do {
             let teams = try await github.listMyTeams()
-            let result = current.teams.isEmpty ? FetchResult.empty : try await github.fetchQueue(teams: current.teams, access: current.repoAccess, settings: current)
+            let result = current.hasRepoScope ? try await github.fetchQueue(settings: current) : FetchResult.empty
             queue = .success((result, teams))
         } catch {
             queue = .failure(error)
@@ -466,7 +537,7 @@ final class AppModel {
             error = nil
             fetchedAt = Date()
             lastIgnored = nil
-            if !current.teams.isEmpty { announce(fetched.filter { !isDismissed($0, dismissals) }) }
+            if current.hasRepoScope { announce(fetched.filter { !isDismissed($0, dismissals) }) }
         case let .failure(failure):
             error = failure.localizedDescription
         }
@@ -528,5 +599,16 @@ final class AppModel {
                 await self?.refresh()
             }
         }
+    }
+}
+
+/// The teams and access a loaded team repo list belongs to.
+private struct TeamReposScope: Equatable {
+    let teams: [String]
+    let access: RepoAccess
+
+    init(_ settings: QueueSettings) {
+        teams = settings.teams
+        access = settings.repoAccess
     }
 }
